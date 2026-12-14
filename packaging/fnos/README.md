@@ -14,8 +14,12 @@ iOS 设备发现与备份无法在桥接网络、非特权容器里正常工作�
 | Wi-Fi 备份（mDNS 发现） | `network_mode: host` |
 | 配对记录持久化 | `/var/lib/lockdown` 卷 |
 
-因此安装向导会提示这一点，`config/resource` 也如实声明了 `docker-project`。容器内为
-root，宿主机侧的生命周期脚本仍以飞牛包用户（`iosbackup`）运行，两者不是同一层权限。
+因此安装向导会提示这一点。`config/resource` **不声明 `docker-project`**：飞牛会在
+`install_init` 与 `install_callback` 之间直接解析 compose 并创建容器，此时 `.env` 尚未生成、
+镜像也未经过代理拉取或离线加载，在线包在受限网络下会以笼统的「初始化 docker-project 失败」
+告终。容器生命周期改由 `cmd/main` 与 `cmd/*_callback` 显式执行 `docker compose`（见
+`cmd/common` 的 `compose_up`/`compose_down`）。容器内为 root，宿主机侧生命周期脚本仍以
+飞牛包用户（`iosbackup`）运行，两者不是同一层权限。
 
 ## 2. 构建
 
@@ -76,10 +80,14 @@ dist/iosbackup_1.6.0_fnos_x86_offline.fpk
 
 ## 5. 镜像与网络
 
-- **在线包**：安装/启动时按顺序尝试 `ghcr.io` → `docker.m.daocloud.io/ghcr.io` →
-  `ghcr.nju.edu.cn` → `ghcr.m.daocloud.io`，成功后回贴为原始镜像名。全部失败时会把
-  原因写入安装日志，并提示改用离线包。
-- **离线包**：`app/docker/image.tar` 由 `docker load` 载入，完全不依赖外网。
+- **在线包**：首次启动时按顺序尝试 `ghcr.io` → `docker.m.daocloud.io/ghcr.io` →
+  `ghcr.nju.edu.cn` → `ghcr.m.daocloud.io`，成功后回贴为原始镜像名。安装阶段不做网络拉取，
+  因此安装本身不会因镜像问题失败；若首次启动失败，原因会写入应用日志（见下）并以明确提示展示。
+- **离线包**：`app/docker/image.tar` 在安装阶段由 `docker load` 载入并在安装完成时即启动容器，
+  完全不依赖外网。
+
+应用日志统一写入 `/var/apps/iosbackup/var/iosbackup.log`（含完整 docker / compose 输出），
+启动失败时提示信息会给出该路径。
 
 ## 6. 已知限制
 
