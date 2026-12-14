@@ -1,23 +1,31 @@
 #!/bin/sh
 # 应用中心以 `cmd/main start|stop|status` 调用本脚本。
-# 容器的实际启停由飞牛按 config/resource 中声明的 docker-project 负责；
-# 这里只负责初始化自身文件、准备镜像并报告运行状态。
+# 容器由本脚本通过 docker compose 显式管理（见 common 中的 compose_up/compose_down），
+# 不依赖应用中心的 docker-project 托管。
 set -eu
 
 . "$(dirname "$0")/common"
 
 case "${1:-}" in
 start)
-    ensure_dirs || true
-    write_env || true
-    prepare_password keep || true
+    _rc=0
+    ensure_dirs || _rc=1
+    prepare_password keep || _rc=1
+    write_env || _rc=1
     configure_entry || true
-    ensure_image || true
-    # 返回 0 即可：容器由应用中心启动，镜像首次拉取可能较慢，不在此阻塞。
+    if [ "$_rc" -eq 0 ]; then
+        compose_up || _rc=1
+    fi
+    if [ "$_rc" -ne 0 ]; then
+        log_line "启动失败，退出码 ${_rc}"
+        exit 1
+    fi
+    log_line "应用已启动，端口 $(resolve_port)"
     exit 0
     ;;
 stop)
-    # 应用中心负责停止 compose 项目，这里不重复操作。
+    compose_down
+    log_line "应用已停止"
     exit 0
     ;;
 status)
