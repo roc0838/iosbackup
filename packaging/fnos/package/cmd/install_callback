@@ -1,10 +1,13 @@
 #!/bin/sh
-# 安装后：建目录、落管理员密码、写运行配置、预拉镜像。
-# 安装脚本尽量幂等；镜像拉取失败不阻断安装（应用中心启动时会再试，且失败原因已写入日志）。
+# 安装后：建目录、落管理员密码、写运行配置与 .env；本地资源就绪时直接启动容器。
+# 容器不再由应用中心托管，因此原本发生在 install_init 之后的 compose 初始化由本脚本完成。
+# 安装阶段不做耗时网络拉取：在线包缺少镜像时交由首次启动（cmd/main start）处理，
+# 避免安装流程因网络问题失败或超时。
 set -eu
 
 . "$(dirname "$0")/common"
 
+log_line "install_callback 开始，版本 ${TRIM_APPVER:-未知}"
 notice "iOS Backup 正在完成安装初始化…"
 
 if ! ensure_dirs; then
@@ -21,9 +24,16 @@ fi
 
 configure_entry || true
 
-if ! ensure_image; then
-    notice "镜像暂未就绪：可先继续安装，待网络可用后在应用中心重新启动本应用。"
+if ensure_image_local; then
+    if compose_up; then
+        notice "安装完成，容器已启动。备份目录：$(resolve_backups_dir)"
+        log_line "install_callback 完成，备份目录 $(resolve_backups_dir)"
+    else
+        notice "安装已完成，但容器暂未启动成功。请查看日志 $(log_file)，或在应用中心重新启动本应用。"
+        log_line "install_callback 容器启动失败，安装仍完成"
+    fi
+else
+    notice "安装已完成。首次启动时将自动获取镜像并启动容器，备份目录：$(resolve_backups_dir)"
+    log_line "install_callback 完成（镜像待首次启动获取）"
 fi
-
-notice "安装初始化完成。备份目录：$(resolve_backups_dir)"
 exit 0
