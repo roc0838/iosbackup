@@ -28,6 +28,10 @@ stop)
     log_line "应用已停止"
     exit 0
     ;;
+restart)
+    compose_down
+    exec "$0" start
+    ;;
 status)
     _port=$(env_value IOSBK_PORT "$(resolve_port)")
     if docker_ready && container_running; then
