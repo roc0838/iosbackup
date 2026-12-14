@@ -1,9 +1,13 @@
 # 飞牛 fnOS 应用运行配置。
 #
+# 本应用不使用 config/resource 的 docker-project，而由 cmd/* 脚本显式执行 docker compose：
+#   1. fnOS 会在 install_init 与 install_callback 之间创建 docker-project 容器，
+#      此时 .env 尚未生成、镜像也未经代理拉取或离线加载，在线包在受限网络下必然失败；
+#   2. 系统在该阶段只会抛出笼统的「初始化 docker-project 失败」，无法定位原因。
+#
 # 变量来源（优先级从高到低）：
-#   1. cmd/install_callback、cmd/config_callback 生成的同目录 .env（可调项的唯一来源）
-#   2. 飞牛注入的 TRIM_* 环境变量（路径与服务端口）
-#   3. 本文件中的默认值
+#   1. 同目录 .env（cmd 脚本生成的唯一可调项来源）
+#   2. 本文件中的默认值
 #
 # 容器必须使用 host 网络与特权模式：iOS 设备发现依赖 mDNS 与 usbmuxd/netmuxd，
 # USB 备份依赖 /dev/bus/usb 与 /run/udev。
