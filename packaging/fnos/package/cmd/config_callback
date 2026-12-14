@@ -4,6 +4,7 @@ set -eu
 
 . "$(dirname "$0")/common"
 
+log_line "config_callback 开始"
 notice "iOS Backup 正在应用新配置…"
 
 if ! prepare_password set; then
@@ -15,7 +16,11 @@ if ! write_env; then
 fi
 
 configure_entry || true
-recreate_project || true
+
+if ! compose_up --force-recreate; then
+    notice "配置已保存，但容器重建失败；请查看日志 $(log_file)，网络或 Docker 恢复后在应用中心手动停止再启动。"
+fi
 
 notice "配置已保存。端口：$(env_value IOSBK_PORT "$(resolve_port)")，日志级别：$(env_value IOSBK_LOG_LEVEL INFO)"
+log_line "config_callback 完成"
 exit 0
