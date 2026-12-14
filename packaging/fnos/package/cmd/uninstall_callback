@@ -7,8 +7,9 @@ set -eu
 _backups=$(resolve_backups_dir)
 _etc="$(app_etc)/configs"
 
+compose_down
+
 if docker_ready; then
-    run_timeout 60 docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
     _img=$(default_image)
     if [ -n "$_img" ]; then
         run_timeout 180 docker rmi "$_img" >/dev/null 2>&1 || true
