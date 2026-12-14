@@ -1,9 +1,11 @@
 #!/bin/sh
-# 升级后：保留全部既有数据（备份、配置、配对记录、密码），只刷新运行配置与镜像。
+# 升级后：保留全部既有数据（备份、配置、配对记录、密码），只刷新运行配置并准备新镜像。
+# 升级完成后飞牛会调用 cmd/main start 重建容器。
 set -eu
 
 . "$(dirname "$0")/common"
 
+log_line "upgrade_callback 开始：${TRIM_OLD_APPVER:-未知} -> ${TRIM_APPVER:-未知}"
 notice "iOS Backup 正在完成升级：旧版本 ${TRIM_OLD_APPVER:-未知} → 新版本 ${TRIM_APPVER:-未知}"
 
 if ! ensure_dirs; then
@@ -21,9 +23,13 @@ fi
 
 configure_entry || true
 
+# 先运行中的旧容器移除，避免新旧版本参数不一致导致启动冲突。
+compose_down
+
 if ! ensure_image; then
     notice "新版本镜像暂未就绪：网络可用后在应用中心重新启动本应用即可完成升级。"
 fi
 
 notice "升级完成。备份、配置与配对记录均已保留。"
+log_line "upgrade_callback 完成"
 exit 0
