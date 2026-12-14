@@ -88,26 +88,40 @@ jobs:
         run: |
           set -euo pipefail
           ls -l dist/
+          # 注意：不要把 tar 直接管道进 grep -q —— grep 提前退出会让 tar 收到 SIGPIPE，
+          # 在 pipefail 下被误判为失败。这里先落盘再检查。
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
           for f in dist/*.fpk; do
             echo "== 检查 $f"
-            tar -tzf "$f" | grep -qx 'manifest' || { echo "缺少 manifest"; exit 1; }
-            tar -tzf "$f" | grep -qx 'app.tgz' || { echo "缺少 app.tgz"; exit 1; }
-            tar -tzf "$f" | grep -qx 'ICON.PNG' || { echo "缺少 ICON.PNG"; exit 1; }
-            tar -tzf "$f" | grep -qx 'ICON_256.PNG' || { echo "缺少 ICON_256.PNG"; exit 1; }
-            tar -tzf "$f" | grep -qE '^cmd/main$' || { echo "缺少 cmd/main"; exit 1; }
-            perm=$(tar -tvf "$f" | awk '/ cmd\/main$/ {print $1; exit}')
+            tar -tvf "$f" >"$tmp/listing.txt"
+            for required in manifest app.tgz ICON.PNG ICON_256.PNG cmd/main wizard; do
+              if ! grep -q " ${required}\$" "$tmp/listing.txt"; then
+                echo "缺少: $required"
+                exit 1
+              fi
+            done
+            perm=$(grep ' cmd/main$' "$tmp/listing.txt" | head -n 1 | awk '{print $1}')
             case "$perm" in
-              -rwx*) ;;
+              -rwx*) echo "cmd/main 权限：$perm" ;;
               *) echo "cmd/main 缺少可执行位：$perm"; exit 1 ;;
             esac
-            echo "cmd/main 权限：$perm"
-          done
-          for f in dist/*.fpk; do
-            echo "== $f 内的 app.tgz 结构"
-            d=$(mktemp -d)
-            tar -xzf "$f" -C "$d" app.tgz
-            tar -tzf "$d/app.tgz" | grep -E '^(docker/docker-compose.yaml|ui/config|ui/images/icon_64.png)$'
-            rm -rf "$d"
+            for required in cmd/install_callback cmd/uninstall_callback cmd/config_callback; do
+              p=$(grep " ${required}\$" "$tmp/listing.txt" | head -n 1 | awk '{print $1}')
+              case "$p" in
+                -rwx*) ;;
+                *) echo "${required} 缺少可执行位：$p"; exit 1 ;;
+              esac
+            done
+            tar -xzf "$f" -C "$tmp" app.tgz
+            tar -tzf "$tmp/app.tgz" >"$tmp/app.txt"
+            for required in docker/docker-compose.yaml docker/image.ref ui/config ui/images/icon_64.png; do
+              if ! grep -qx "$required" "$tmp/app.txt"; then
+                echo "app.tgz 缺少: $required"
+                exit 1
+              fi
+            done
+            rm -f "$tmp/app.tgz"
           done
 
       - name: 上传构建产物
