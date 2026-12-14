@@ -23,6 +23,10 @@ on:
         required: false
         default: false
         type: boolean
+      release_tag:
+        description: "Release 标签（留空则用 v<版本>）"
+        required: false
+        default: ""
   push:
     tags:
       - "v*"
@@ -55,7 +59,17 @@ jobs:
           fi
           echo "version=${version}" >>"$GITHUB_OUTPUT"
           echo "tag=${version#v}" >>"$GITHUB_OUTPUT"
-          echo "构建版本：${version}"
+
+          # Release 标签：优先用输入，其次用推送的 tag，最后回退到 v<版本>
+          if [ -n "${{ github.event.inputs.release_tag }}" ]; then
+            release_tag="${{ github.event.inputs.release_tag }}"
+          elif [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
+            release_tag="${GITHUB_REF#refs/tags/}"
+          else
+            release_tag="v${version#v}"
+          fi
+          echo "release_tag=${release_tag}" >>"$GITHUB_OUTPUT"
+          echo "构建版本：${version}，Release 标签：${release_tag}"
 
       - name: 安装 fnpack
         run: |
@@ -137,8 +151,15 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/') || github.event.inputs.attach_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', steps.meta.outputs.tag) }}
-          name: iosbackup ${{ steps.meta.outputs.version }}
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: iosbackup ${{ steps.meta.outputs.version }} · fnOS
+          body: |
+            飞牛 fnOS 应用包（未签名，仅供自用/内部分发）。
+
+            - `*_online.fpk`：约 80 KB，安装时拉取 ghcr 镜像（自动尝试国内镜像代理）。
+            - `*_x86_offline.fpk`：约 30 MB，内置 amd64 镜像，NAS 无需联网拉镜像。
+
+            安装：飞牛网页端 → 应用中心 → 手动安装 → 上传 fpk，并在签名风险提示处确认。
           files: |
             dist/*.fpk
             dist/*.sha256
