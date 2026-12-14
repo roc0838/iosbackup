@@ -1,0 +1,21 @@
+#!/bin/sh
+# 应用设置页保存后：落密码、刷新运行配置与入口端口，并按新配置重建容器。
+set -eu
+
+. "$(dirname "$0")/common"
+
+notice "iOS Backup 正在应用新配置…"
+
+if ! prepare_password set; then
+    exit 1
+fi
+
+if ! write_env; then
+    exit 1
+fi
+
+configure_entry || true
+recreate_project || true
+
+notice "配置已保存。端口：$(env_value IOSBK_PORT "$(resolve_port)")，日志级别：$(env_value IOSBK_LOG_LEVEL INFO)"
+exit 0

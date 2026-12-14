@@ -1,0 +1,29 @@
+#!/bin/sh
+# 升级后：保留全部既有数据（备份、配置、配对记录、密码），只刷新运行配置与镜像。
+set -eu
+
+. "$(dirname "$0")/common"
+
+notice "iOS Backup 正在完成升级：旧版本 ${TRIM_OLD_APPVER:-未知} → 新版本 ${TRIM_APPVER:-未知}"
+
+if ! ensure_dirs; then
+    exit 1
+fi
+
+# keep：升级向导里若预填了随机密码，也不覆盖用户正在使用的密码文件。
+if ! prepare_password keep; then
+    exit 1
+fi
+
+if ! write_env; then
+    exit 1
+fi
+
+configure_entry || true
+
+if ! ensure_image; then
+    notice "新版本镜像暂未就绪：网络可用后在应用中心重新启动本应用即可完成升级。"
+fi
+
+notice "升级完成。备份、配置与配对记录均已保留。"
+exit 0

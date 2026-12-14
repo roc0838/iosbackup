@@ -1,0 +1,131 @@
+name: fnos-fpk
+
+# 构建飞牛 fnOS 应用包（.fpk）。
+# 必须在 Linux 上打包：fpk 内的 cmd/* 生命周期脚本需要 Unix 可执行位。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "应用版本号（如 1.6.0），留空则读取 release/manifest.env"
+        required: false
+        default: ""
+      mode:
+        description: "构建模式：both 同时产出在线包与离线包"
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - online
+          - offline
+      attach_release:
+        description: "把产物附加到同名 GitHub Release"
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fnos-fpk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 解析版本
+        id: meta
+        run: |
+          set -euo pipefail
+          version="${{ github.event.inputs.version }}"
+          if [ -z "$version" ]; then
+            version=$(sed -n 's/^IOSBK_VERSION=//p' release/manifest.env | tail -n 1)
+          fi
+          if [ -z "$version" ]; then
+            echo "无法确定版本号" >&2
+            exit 1
+          fi
+          echo "version=${version}" >>"$GITHUB_OUTPUT"
+          echo "tag=${version#v}" >>"$GITHUB_OUTPUT"
+          echo "构建版本：${version}"
+
+      - name: 安装 fnpack
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/fnpack https://static2.fnnas.com/fnpack/fnpack-1.3.4-linux-amd64
+          chmod +x /tmp/fnpack
+          sudo mv /tmp/fnpack /usr/local/bin/fnpack
+          fnpack --help | head -n 3
+
+      - name: 构建在线包（通用，安装时拉取镜像）
+        if: ${{ github.event.inputs.mode != 'offline' }}
+        run: |
+          set -euo pipefail
+          ./packaging/fnos/build_fpk.sh --online --platform all \
+            --version "${{ steps.meta.outputs.version }}" \
+            --output-dir dist
+
+      - name: 构建离线包（x86，内置镜像）
+        if: ${{ github.event.inputs.mode != 'online' }}
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: |
+          set -euo pipefail
+          docker login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}" || true
+          ./packaging/fnos/build_fpk.sh --offline --platform x86 \
+            --version "${{ steps.meta.outputs.version }}" \
+            --output-dir dist
+
+      - name: 校验产物结构
+        run: |
+          set -euo pipefail
+          ls -l dist/
+          for f in dist/*.fpk; do
+            echo "== 检查 $f"
+            tar -tzf "$f" | grep -qx 'manifest' || { echo "缺少 manifest"; exit 1; }
+            tar -tzf "$f" | grep -qx 'app.tgz' || { echo "缺少 app.tgz"; exit 1; }
+            tar -tzf "$f" | grep -qx 'ICON.PNG' || { echo "缺少 ICON.PNG"; exit 1; }
+            tar -tzf "$f" | grep -qx 'ICON_256.PNG' || { echo "缺少 ICON_256.PNG"; exit 1; }
+            tar -tzf "$f" | grep -qE '^cmd/main$' || { echo "缺少 cmd/main"; exit 1; }
+            perm=$(tar -tvf "$f" | awk '/ cmd\/main$/ {print $1; exit}')
+            case "$perm" in
+              -rwx*) ;;
+              *) echo "cmd/main 缺少可执行位：$perm"; exit 1 ;;
+            esac
+            echo "cmd/main 权限：$perm"
+          done
+          for f in dist/*.fpk; do
+            echo "== $f 内的 app.tgz 结构"
+            d=$(mktemp -d)
+            tar -xzf "$f" -C "$d" app.tgz
+            tar -tzf "$d/app.tgz" | grep -E '^(docker/docker-compose.yaml|ui/config|ui/images/icon_64.png)$'
+            rm -rf "$d"
+          done
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: iosbackup-fnos-${{ steps.meta.outputs.tag }}
+          path: |
+            dist/*.fpk
+            dist/*.sha256
+          if-no-files-found: error
+
+      - name: 附加到 GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') || github.event.inputs.attach_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', steps.meta.outputs.tag) }}
+          name: iosbackup ${{ steps.meta.outputs.version }}
+          files: |
+            dist/*.fpk
+            dist/*.sha256
+          fail_on_unmatched_files: true

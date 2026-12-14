@@ -1,0 +1,107 @@
+[
+  {
+    "stepTitle": "存储与访问",
+    "items": [
+      {
+        "type": "text",
+        "field": "wizard_http_port",
+        "label": "Web 控制台端口",
+        "initValue": "9000",
+        "rules": [
+          {
+            "required": true,
+            "message": "请填写 Web 控制台端口"
+          },
+          {
+            "pattern": "^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+            "message": "请填写 1-65535 之间的端口号"
+          }
+        ]
+      },
+      {
+        "type": "text",
+        "field": "wizard_timezone",
+        "label": "时区",
+        "initValue": "Asia/Shanghai",
+        "rules": [
+          {
+            "required": true,
+            "message": "请填写时区，例如 Asia/Shanghai"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "stepTitle": "管理员与运行参数",
+    "items": [
+      {
+        "type": "password",
+        "field": "wizard_admin_password",
+        "label": "管理员密码（留空则随机生成，可在启动日志中查看）",
+        "rules": [
+          {
+            "pattern": "^$|^.{24,}$",
+            "message": "管理员密码至少 24 个字符，留空表示自动生成"
+          }
+        ]
+      },
+      {
+        "type": "select",
+        "field": "wizard_log_level",
+        "label": "日志级别",
+        "initValue": "INFO",
+        "options": [
+          {
+            "label": "WARN（仅告警）",
+            "value": "WARN"
+          },
+          {
+            "label": "INFO（推荐）",
+            "value": "INFO"
+          },
+          {
+            "label": "DEBUG（排查问题）",
+            "value": "DEBUG"
+          }
+        ]
+      },
+      {
+        "type": "select",
+        "field": "wizard_experimental",
+        "label": "实验功能（本地解包、删除备份）",
+        "initValue": "false",
+        "options": [
+          {
+            "label": "关闭（推荐）",
+            "value": "false"
+          },
+          {
+            "label": "开启",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "type": "select",
+        "field": "wizard_trust_device",
+        "label": "记住已登录的浏览器（免重复输密码）",
+        "initValue": "false",
+        "options": [
+          {
+            "label": "关闭（每次登录需输入密码）",
+            "value": "false"
+          },
+          {
+            "label": "开启（90 天内免重复登录）",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "本应用以特权容器运行，需要 host 网络与 USB 设备访问。备份数据保存在共享目录「iosbackup/backups」中，可在文件管理里直接查看。请勿将 Web 控制台直接暴露到公网。"
+      }
+    ]
+  }
+]

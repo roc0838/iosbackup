@@ -1,0 +1,20 @@
+#!/bin/sh
+# 升级前校验：与安装一致，仅校验本次传入的向导值。
+set -eu
+
+. "$(dirname "$0")/common"
+
+if [ -n "${wizard_http_port:-}" ] && ! is_port "$wizard_http_port"; then
+    report_error "Web 控制台端口无效：${wizard_http_port}，请填写 1-65535 之间的整数。"
+    exit 1
+fi
+
+if [ -n "${wizard_admin_password:-}" ]; then
+    _len=$(printf '%s' "$wizard_admin_password" | wc -c | tr -d ' ')
+    if [ "$_len" -lt 24 ]; then
+        report_error "管理员密码至少需要 24 个字符（当前 ${_len} 个）。留空则保持现有密码。"
+        exit 1
+    fi
+fi
+
+exit 0

@@ -29,3 +29,9 @@ configs/.auth_credentials.json-*
 configs/.trusted_devices.json-*
 configs/.csrf_secret.json-*
 configs/.secrets.enc-*
+
+# 飞牛 fpk 构建中间产物
+build/
+
+# 飞牛 fpk 生命周期脚本的 main，被上方 bare "main" 规则误忽略
+!packaging/fnos/package/cmd/main

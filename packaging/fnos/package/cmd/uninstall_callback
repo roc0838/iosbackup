@@ -1,0 +1,22 @@
+#!/bin/sh
+# 卸载后：移除容器与镜像，保留备份与配置（重装后可继续使用）。
+set -eu
+
+. "$(dirname "$0")/common"
+
+_backups=$(resolve_backups_dir)
+_etc="$(app_etc)/configs"
+
+if docker_ready; then
+    run_timeout 60 docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+    _img=$(default_image)
+    if [ -n "$_img" ]; then
+        run_timeout 180 docker rmi "$_img" >/dev/null 2>&1 || true
+    fi
+fi
+
+notice "已移除容器与镜像；备份数据与配置均保留。"
+notice "  备份目录：${_backups}"
+notice "  配置目录：${_etc}"
+notice "如需彻底清理，请手动删除上述两个目录。"
+exit 0

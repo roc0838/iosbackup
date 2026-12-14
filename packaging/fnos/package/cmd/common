@@ -1,0 +1,281 @@
+#!/bin/sh
+# iOS Backup 飞牛应用共享函数库。
+# 由 cmd/ 与 app/bin/ 下的脚本以 `. "$(dirname "$0")/common"` 引入。
+# 兼容 dash/busybox sh：不使用 local、数组或 bash 专有语法。
+
+APPNAME="iosbackup"
+PROJECT_NAME="iosbackup-fnos"
+CONTAINER_NAME="iosbackup-fnos"
+DEFAULT_PORT="9000"
+DEFAULT_IMAGE="ghcr.io/razeencheng/iosbackup:latest"
+# ghcr.io 在部分网络下不可达；按顺序尝试公共镜像代理，成功后回贴为原始镜像名。
+IMAGE_MIRRORS="docker.m.daocloud.io/ghcr.io ghcr.nju.edu.cn ghcr.m.daocloud.io"
+
+notice() { printf '%s\n' "$*" >&2; }
+
+report_error() {
+    notice "$*"
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        printf '%s\n' "$*" >>"$TRIM_TEMP_LOGFILE" 2>/dev/null || true
+    fi
+}
+
+run_timeout() {
+    _secs=$1
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$_secs" "$@"
+    else
+        "$@"
+    fi
+}
+
+app_dest() { printf '%s' "${TRIM_APPDEST:-/var/apps/${APPNAME}/target}"; }
+env_file() { printf '%s/docker/.env' "$(app_dest)"; }
+compose_file() { printf '%s/docker/docker-compose.yaml' "$(app_dest)"; }
+app_etc() { printf '%s' "${TRIM_PKGETC:-/var/apps/${APPNAME}/etc}"; }
+app_var() { printf '%s' "${TRIM_PKGVAR:-/var/apps/${APPNAME}/var}"; }
+admin_password_host_path() { printf '%s/configs/admin_password' "$(app_etc)"; }
+
+env_value() {
+    _key=$1
+    _default=$2
+    _file=$(env_file)
+    if [ -f "$_file" ]; then
+        _v=$(sed -n "s/^${_key}=//p" "$_file" | tail -n 1)
+        if [ -n "$_v" ]; then
+            printf '%s' "$_v"
+            return 0
+        fi
+    fi
+    printf '%s' "$_default"
+}
+
+is_port() {
+    case "${1:-}" in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
+# 端口解析顺序：安装/配置向导值 -> 飞牛按 manifest 解析出的端口 -> 默认 9000。
+resolve_port() {
+    if is_port "${wizard_http_port:-}"; then
+        printf '%s' "$wizard_http_port"
+        return 0
+    fi
+    if is_port "${TRIM_SERVICE_PORT:-}"; then
+        printf '%s' "$TRIM_SERVICE_PORT"
+        return 0
+    fi
+    env_value IOSBK_PORT "$DEFAULT_PORT"
+}
+
+# 共享目录真实落盘位置在不同飞牛版本上略有差异，按优先级探测后写进 .env。
+resolve_backups_dir() {
+    for _base in "/var/apps/${APPNAME}/shares/${APPNAME}" "/var/apps/${APPNAME}/share/${APPNAME}"; do
+        if [ -d "$_base" ]; then
+            printf '%s/backups' "$_base"
+            return 0
+        fi
+    done
+    printf '%s' "/var/apps/${APPNAME}/shares/${APPNAME}/backups"
+}
+
+bool_of() {
+    case "${1:-}" in
+        true | TRUE | True | 1 | yes | on) printf 'true' ;;
+        *) printf 'false' ;;
+    esac
+}
+
+default_image() {
+    _ref="$(app_dest)/docker/image.ref"
+    if [ -f "$_ref" ]; then
+        _v=$(head -n 1 "$_ref" | tr -d ' \t\r')
+        if [ -n "$_v" ]; then
+            printf '%s' "$_v"
+            return 0
+        fi
+    fi
+    printf '%s' "$DEFAULT_IMAGE"
+}
+
+# 已存在就沿用 .env 的值：开机自启时向导变量为空，不能用默认值覆盖用户配置。
+pick_value() {
+    _key=$1
+    _wizard=$2
+    _fallback=$3
+    if [ -n "$_wizard" ]; then
+        printf '%s' "$_wizard"
+        return 0
+    fi
+    env_value "$_key" "$_fallback"
+}
+
+docker_ready() {
+    command -v docker >/dev/null 2>&1 || return 1
+    run_timeout 20 docker info >/dev/null 2>&1
+}
+
+container_running() {
+    _state=$(run_timeout 20 docker inspect -f '{{.State.Running}}' "$CONTAINER_NAME" 2>/dev/null) || return 1
+    [ "$_state" = "true" ]
+}
+
+port_responding() {
+    command -v curl >/dev/null 2>&1 || return 1
+    curl -fsS -m 3 -o /dev/null "http://127.0.0.1:$1/healthz" >/dev/null 2>&1
+}
+
+ensure_dirs() {
+    _bk=$(resolve_backups_dir)
+    if ! mkdir -p "$_bk" 2>/dev/null; then
+        report_error "无法创建备份目录：$_bk。请检查共享目录权限。"
+        return 1
+    fi
+    mkdir -p "$(app_etc)/configs" 2>/dev/null || true
+    mkdir -p "$(app_var)/lockdown" 2>/dev/null || true
+    return 0
+}
+
+# prepare_password keep|set
+#   keep：安装与升级时保持既有密码文件不变（重复安装不覆盖用户密码）
+#   set ：应用设置页显式修改密码时覆盖
+prepare_password() {
+    _mode=${1:-keep}
+    _pw=${wizard_admin_password:-}
+    [ -n "$_pw" ] || return 0
+    _host=$(admin_password_host_path)
+    mkdir -p "$(dirname "$_host")" 2>/dev/null || true
+    if [ -f "$_host" ]; then
+        if [ "$_mode" = "keep" ]; then
+            return 0
+        fi
+        _cur=$(cat "$_host" 2>/dev/null || true)
+        if [ "$_cur" = "$_pw" ]; then
+            return 0
+        fi
+    fi
+    if ! (umask 077 && printf '%s\n' "$_pw" >"$_host") 2>/dev/null; then
+        report_error "无法写入管理员密码文件：$_host"
+        return 1
+    fi
+    chmod 600 "$_host" 2>/dev/null || true
+    return 0
+}
+
+write_env() {
+    _port=$(resolve_port)
+    _tz=$(pick_value IOSBK_TIMEZONE "${wizard_timezone:-}" "${TRIM_SYS_TIMEZONE:-Asia/Shanghai}")
+    _level=$(pick_value IOSBK_LOG_LEVEL "${wizard_log_level:-}" "INFO")
+    _exp=$(bool_of "$(pick_value IOSBK_EXPERIMENTAL "${wizard_experimental:-}" "false")")
+    _trust=$(bool_of "$(pick_value IOSBK_TRUST_DEVICE "${wizard_trust_device:-}" "false")")
+    _trust_days=$(env_value IOSBK_TRUST_DEVICE_DAYS "90")
+    _img=$(default_image)
+    _bk=$(resolve_backups_dir)
+    _pwfile=""
+    if [ -f "$(admin_password_host_path)" ]; then
+        _pwfile="/configs/admin_password"
+    fi
+
+    _dest=$(env_file)
+    mkdir -p "$(dirname "$_dest")" 2>/dev/null || true
+    _tmp="${_dest}.tmp"
+    {
+        echo "# 由飞牛应用生命周期脚本生成，请勿手工编辑；修改请使用应用中心的应用设置页。"
+        echo "IOSBK_IMAGE=${_img}"
+        echo "IOSBK_PORT=${_port}"
+        echo "IOSBK_TIMEZONE=${_tz}"
+        echo "IOSBK_LOG_LEVEL=${_level}"
+        echo "IOSBK_EXPERIMENTAL=${_exp}"
+        echo "IOSBK_TRUST_DEVICE=${_trust}"
+        echo "IOSBK_TRUST_DEVICE_DAYS=${_trust_days}"
+        echo "IOSBK_ADMIN_PASSWORD_FILE=${_pwfile}"
+        echo "IOSBK_BACKUPS_HOST_DIR=${_bk}"
+    } >"$_tmp" 2>/dev/null || {
+        report_error "无法写入运行配置：$_dest"
+        return 1
+    }
+    mv -f "$_tmp" "$_dest"
+    return 0
+}
+
+# 把入口图标端口同步为实际端口，避免 manifest 向导变量解析差异导致入口打不开。
+configure_entry() {
+    _ui="$(app_dest)/ui/config"
+    [ -d "$(dirname "$_ui")" ] || return 0
+    _port=$(resolve_port)
+    _tmp="${_ui}.tmp"
+    cat >"$_tmp" 2>/dev/null <<EOF
+{
+  ".url": {
+    "iosbackup.main": {
+      "title": "iOS Backup",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "http",
+      "port": "${_port}",
+      "url": "/",
+      "allUsers": false,
+      "control": {
+        "accessPerm": "readonly"
+      }
+    }
+  }
+}
+EOF
+    [ -f "$_tmp" ] && mv -f "$_tmp" "$_ui"
+    return 0
+}
+
+ensure_image() {
+    _img=$(default_image)
+    [ -n "$_img" ] || return 0
+    if ! docker_ready; then
+        report_error "Docker 守护进程暂不可用，跳过镜像预拉取；应用中心启动时会再尝试。"
+        return 0
+    fi
+    if run_timeout 30 docker image inspect "$_img" >/dev/null 2>&1; then
+        return 0
+    fi
+
+    _tar="$(dirname "$(compose_file)")/image.tar"
+    if [ -f "$_tar" ]; then
+        notice "从包内离线镜像加载：$_tar"
+        if run_timeout 600 docker load -i "$_tar" >/dev/null 2>&1 &&
+            run_timeout 30 docker image inspect "$_img" >/dev/null 2>&1; then
+            return 0
+        fi
+        report_error "离线镜像加载失败：$_tar，将回退到在线拉取。"
+    fi
+
+    _repo=${_img#ghcr.io/}
+    for _cand in "$_img" \
+        "docker.m.daocloud.io/${_img}" \
+        "ghcr.nju.edu.cn/${_repo}" \
+        "ghcr.m.daocloud.io/${_repo}"; do
+        notice "尝试拉取镜像：$_cand"
+        if run_timeout 1800 docker pull "$_cand" >/dev/null 2>&1; then
+            if [ "$_cand" != "$_img" ]; then
+                run_timeout 30 docker tag "$_cand" "$_img" >/dev/null 2>&1 || true
+            fi
+            return 0
+        fi
+    done
+    report_error "镜像拉取失败：$_img。请确认 NAS 能访问镜像仓库，或改用内含离线镜像的安装包。"
+    return 1
+}
+
+recreate_project() {
+    _cf=$(compose_file)
+    [ -f "$_cf" ] || return 0
+    if ! docker_ready; then
+        return 0
+    fi
+    if (cd "$(dirname "$_cf")" && run_timeout 300 docker compose -p "$PROJECT_NAME" up -d --force-recreate) >/dev/null 2>&1; then
+        return 0
+    fi
+    report_error "配置已保存，但自动重建容器未成功；请在应用中心手动停止再启动本应用。"
+    return 0
+}

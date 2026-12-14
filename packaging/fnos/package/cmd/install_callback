@@ -1,0 +1,29 @@
+#!/bin/sh
+# 安装后：建目录、落管理员密码、写运行配置、预拉镜像。
+# 安装脚本尽量幂等；镜像拉取失败不阻断安装（应用中心启动时会再试，且失败原因已写入日志）。
+set -eu
+
+. "$(dirname "$0")/common"
+
+notice "iOS Backup 正在完成安装初始化…"
+
+if ! ensure_dirs; then
+    exit 1
+fi
+
+if ! prepare_password keep; then
+    exit 1
+fi
+
+if ! write_env; then
+    exit 1
+fi
+
+configure_entry || true
+
+if ! ensure_image; then
+    notice "镜像暂未就绪：可先继续安装，待网络可用后在应用中心重新启动本应用。"
+fi
+
+notice "安装初始化完成。备份目录：$(resolve_backups_dir)"
+exit 0

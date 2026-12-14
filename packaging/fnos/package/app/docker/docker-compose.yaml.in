@@ -1,0 +1,56 @@
+# 飞牛 fnOS 应用运行配置。
+#
+# 变量来源（优先级从高到低）：
+#   1. cmd/install_callback、cmd/config_callback 生成的同目录 .env（可调项的唯一来源）
+#   2. 飞牛注入的 TRIM_* 环境变量（路径与服务端口）
+#   3. 本文件中的默认值
+#
+# 容器必须使用 host 网络与特权模式：iOS 设备发现依赖 mDNS 与 usbmuxd/netmuxd，
+# USB 备份依赖 /dev/bus/usb 与 /run/udev。
+name: iosbackup-fnos
+
+services:
+  iosbackup:
+    image: "${IOSBK_IMAGE:-ghcr.io/razeencheng/iosbackup:latest}"
+    container_name: iosbackup-fnos
+    restart: unless-stopped
+    stop_grace_period: 20s
+    network_mode: host
+    privileged: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /var/run:size=16m,mode=0755
+    environment:
+      TZ: "${IOSBK_TIMEZONE:-Asia/Shanghai}"
+      PORT: "${IOSBK_PORT:-9000}"
+      LOG_LEVEL: "${IOSBK_LOG_LEVEL:-INFO}"
+      IOSBK_LISTEN_ADDR: "0.0.0.0"
+      IOSBK_AUTH_ENABLED: "true"
+      IOSBK_CONFIGS_DIR: "/configs"
+      IOSBK_BACKUPS_DIR: "/backups"
+      IOSBK_PLIST_MAX_MIB: "64"
+      IOSBK_DEVICE_DISCONNECT_GRACE: "30s"
+      IOSBK_ENABLE_EXPERIMENTAL_OPERATIONS: "${IOSBK_EXPERIMENTAL:-false}"
+      IOSBK_TRUST_DEVICE_ENABLED: "${IOSBK_TRUST_DEVICE:-false}"
+      IOSBK_TRUST_DEVICE_DAYS: "${IOSBK_TRUST_DEVICE_DAYS:-90}"
+      IOSBK_ADMIN_PASSWORD_FILE: "${IOSBK_ADMIN_PASSWORD_FILE:-}"
+    volumes:
+      # 备份数据：飞牛共享目录，可在「文件管理」中直接查看与校验。
+      - type: bind
+        source: "${IOSBK_BACKUPS_HOST_DIR:-/var/apps/iosbackup/shares/iosbackup/backups}"
+        target: /backups
+      # 配置、管理员密码与主密钥：应用私有目录，不进入共享目录。
+      - type: bind
+        source: "${TRIM_PKGETC:-/var/apps/iosbackup/etc}/configs"
+        target: /configs
+      # 配对记录：丢失会导致每台设备需要重新信任。
+      - type: bind
+        source: "${TRIM_PKGVAR:-/var/apps/iosbackup/var}/lockdown"
+        target: /var/lib/lockdown
+      - /dev/bus/usb:/dev/bus/usb
+      - /run/udev:/run/udev:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

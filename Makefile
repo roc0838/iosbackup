@@ -18,7 +18,7 @@ OCI_OUTPUT ?= /tmp/iosbackup-$(TAG).oci
 BUILDER ?=
 BUILDER_FLAG = $(if $(BUILDER),--builder "$(BUILDER)",)
 
-.PHONY: build build-multi check-public test push spk spk-all spk-online
+.PHONY: build build-multi check-public test push spk spk-all spk-online fnos fnos-offline fnos-all
 
 # 默认 build 只在本机生成镜像，绝不隐式推送。
 build:
@@ -63,6 +63,17 @@ spk-all:
 # 构建轻量在线拉取版套件（体积约 100 KB）。
 spk-online:
 	./packaging/synology/build_spk.sh --online --arch "$(SPK_ARCH)" --version "$(SPK_VERSION)" --build-num "$(SPK_BUILD_NUM)"
+
+# 构建飞牛 fnOS 应用包：默认在线包；fnos-offline 为内置离线镜像包；fnos-all 同时产出两者。
+# 必须在 Linux/macOS 上执行（fpk 内脚本需要 Unix 可执行位）。
+FNPACK ?= fnpack
+fnos:
+	./packaging/fnos/build_fpk.sh --online --platform all --version "v$(VERSION)" --fnpack "$(FNPACK)"
+
+fnos-offline:
+	./packaging/fnos/build_fpk.sh --offline --platform x86 --version "v$(VERSION)" --fnpack "$(FNPACK)"
+
+fnos-all: fnos fnos-offline
 
 # 发布必须显式给出完整目标，例如：
 # make push IMAGE=iosbackup TAG=$(IOSBK_VERSION) PUBLISH_IMAGE=ghcr.io/example/iosbackup:$(IOSBK_VERSION)

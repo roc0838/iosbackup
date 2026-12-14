@@ -1,0 +1,38 @@
+#!/bin/sh
+# 应用中心以 `cmd/main start|stop|status` 调用本脚本。
+# 容器的实际启停由飞牛按 config/resource 中声明的 docker-project 负责；
+# 这里只负责初始化自身文件、准备镜像并报告运行状态。
+set -eu
+
+. "$(dirname "$0")/common"
+
+case "${1:-}" in
+start)
+    ensure_dirs || true
+    write_env || true
+    prepare_password keep || true
+    configure_entry || true
+    ensure_image || true
+    # 返回 0 即可：容器由应用中心启动，镜像首次拉取可能较慢，不在此阻塞。
+    exit 0
+    ;;
+stop)
+    # 应用中心负责停止 compose 项目，这里不重复操作。
+    exit 0
+    ;;
+status)
+    _port=$(env_value IOSBK_PORT "$(resolve_port)")
+    if docker_ready && container_running; then
+        exit 0
+    fi
+    # 容器状态不可读时退回端口探活，避免 Docker 权限问题导致误判为未运行。
+    if port_responding "$_port"; then
+        exit 0
+    fi
+    exit 3
+    ;;
+*)
+    report_error "不支持的生命周期操作：${1:-}"
+    exit 1
+    ;;
+esac

@@ -1,0 +1,20 @@
+#!/bin/sh
+# 安装前校验：向导值不合法时直接中止，避免装出一个起不来的应用。
+set -eu
+
+. "$(dirname "$0")/common"
+
+if [ -n "${wizard_http_port:-}" ] && ! is_port "$wizard_http_port"; then
+    report_error "Web 控制台端口无效：${wizard_http_port}，请填写 1-65535 之间的整数。"
+    exit 1
+fi
+
+if [ -n "${wizard_admin_password:-}" ]; then
+    _len=$(printf '%s' "$wizard_admin_password" | wc -c | tr -d ' ')
+    if [ "$_len" -lt 24 ]; then
+        report_error "管理员密码至少需要 24 个字符（当前 ${_len} 个）。留空则由应用自动生成。"
+        exit 1
+    fi
+fi
+
+exit 0
