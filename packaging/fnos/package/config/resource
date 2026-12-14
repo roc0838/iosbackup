@@ -1,17 +1,6 @@
 {
-  "docker-project": {
-    "projects": [
-      {
-        "name": "iosbackup-fnos",
-        "path": "docker"
-      }
-    ]
-  },
   "data-share": {
     "shares": [
-      {
-        "name": "iosbackup"
-      },
       {
         "name": "iosbackup/backups"
       }
